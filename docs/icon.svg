@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="96" height="96" role="img" aria-label="bmuse">
+<title>bmuse</title>
+<rect width="64" height="64" rx="14" fill="#070b10"/>
+<rect x="1.5" y="1.5" width="61" height="61" rx="13" fill="none" stroke="#1c2a38" stroke-width="3"/>
+<g fill="none" stroke="#ffb347" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M6 22 L32 8 L58 22 Z"/><path d="M12 22 L12 46 M24 22 L24 46 M40 22 L40 46 M52 22 L52 46"/><path d="M6 50 L58 50 M10 56 L54 56"/></g><circle cx="32" cy="18" r="3" fill="#ffb347"/>
+</svg>
