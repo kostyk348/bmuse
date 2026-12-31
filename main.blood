@@ -1,0 +1,249 @@
+/// bmuse — Lost Tech Museum static site generator in Blood: data/*.json -> HTML + search index.
+/// Zero Python, zero dependencies (std only).
+namespace bmuse
+
+const VERSION: str = "0.1.0"
+const REPO: str = "kostyk348/lost-tech-museum"
+
+const USAGE: str = """
+bmuse — Lost Tech Museum static site generator in Blood (zero Python, zero dependencies)
+
+Usage:
+  bmuse build  [--museum DIR] [--out DIR] [--repo OWNER/NAME]    generate the static site
+  bmuse search QUERY [--museum DIR] [--digest SLUG] [--limit N]  full-text search over the archive
+  bmuse check  [--museum DIR]                                    validate data/*.json
+  bmuse help | --version
+
+Output of `build` (into --out, default ./site):
+  index.html                    hub with one card per digest
+  digests/<slug>/index.html     digest page: pitches + entries (anchors #c-<id>)
+  search.html + search.json     client-side search page and its index
+
+Options:
+  --museum DIR        museum checkout (default $$MUSEUM_DIR or the local lost-tech-museum checkout)
+  --out DIR           output directory (default ./site)
+  --repo OWNER/NAME   GitHub repo for footer links (default kostyk348/lost-tech-museum)
+  --digest SLUG       restrict `search` to one digest
+  --limit N           maximum search hits (default 10)
+"""
+
+struct Opts {
+    cmd: str,
+    museum: str,
+    out: str,
+    repo: str,
+    digest: Option<str>,
+    limit: u64,
+    query: Vec<str>,
+}
+
+fn default_opts(museum: str) -> Opts {
+    Opts {
+        cmd: "",
+        museum: museum.clone(),
+        out: "site",
+        repo: REPO,
+        digest: .None,
+        limit: 10u64,
+        query: Vec.new<str>(),
+    }
+}
+
+fn parse_args(args: Vec<str>, museum: str) -> Result<Opts, Fail> {
+    let o = default_opts(museum)
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if a == "--museum" {
+            if i + 1 >= args.len() {
+                return .Err(fail_msg("--museum needs a directory"))
+            }
+            o.museum = args[i + 1].clone()
+            i += 2
+        } else if a == "--out" {
+            if i + 1 >= args.len() {
+                return .Err(fail_msg("--out needs a directory"))
+            }
+            o.out = args[i + 1].clone()
+            i += 2
+        } else if a == "--repo" {
+            if i + 1 >= args.len() {
+                return .Err(fail_msg("--repo needs OWNER/NAME"))
+            }
+            o.repo = args[i + 1].clone()
+            i += 2
+        } else if a == "--digest" {
+            if i + 1 >= args.len() {
+                return .Err(fail_msg("--digest needs a slug"))
+            }
+            o.digest = .Some(args[i + 1].clone())
+            i += 2
+        } else if a == "--limit" {
+            if i + 1 >= args.len() {
+                return .Err(fail_msg("--limit needs a number"))
+            }
+            let parsed: Result<u64, Fail> = try {
+                .Ok(std.num.parse_u64(args[i + 1])?)
+            } catch {
+                std.Malformed { .. } => .Err(fail_msg("--limit expects a number")),
+                std.Overflow { .. } => .Err(fail_msg("--limit is too large")),
+            }
+            match parsed {
+                .Ok(v) => { o.limit = v }
+                .Err(e) => { return .Err(e) }
+            }
+            i += 2
+        } else if o.cmd.is_empty() {
+            o.cmd = a.clone()
+            i += 1
+        } else {
+            o.query.push(a)
+            i += 1
+        }
+    }
+    .Ok(o)
+}
+
+fn mkdirs(path: str) -> Result<(), Fail> needs { std.os.Libc } {
+    try {
+        std.os.mkdir_all(path.clone())?
+        .Ok(())
+    } catch {
+        std.os.Errno { .. } => .Err(fail_msg("cannot create directory $path")),
+    }
+}
+
+fn write_text(path: str, text: str) -> Result<(), Fail> needs { std.sys.Fs } {
+    let bytes: [u8] = text
+    try {
+        std.sys.Fs.write_atomic(path.clone(), bytes)?
+        .Ok(())
+    } catch {
+        std.sys.IoError { .. } => .Err(fail_msg("cannot write $path")),
+    }
+}
+
+fn cmd_build(o: Opts) -> Result<str, Fail> needs { std.sys.Fs, std.os.Libc } {
+    let digests: Vec<Digest> = load_museum(o.museum.clone())?
+    let problems: Vec<str> = validate(digests.clone())
+    if problems.len() > 0u64 {
+        let joined: str = std.text.join(problems, "\n")
+        return .Err(fail_msg("archive has ${problems.len()} problems:\n${joined}"))
+    }
+    mkdirs(o.out.clone())?
+    mkdirs(std.path.join(o.out.clone(), "digests"))?
+    write_text(std.path.join(o.out.clone(), "index.html"), render_index(digests.clone(), o.repo.clone()))?
+    write_text(std.path.join(o.out.clone(), "search.html"), render_search_page())?
+    write_text(std.path.join(o.out.clone(), "search.json"), search_json(digests.clone()))?
+    let files: u64 = 3u64
+    let entries_total: u64 = 0u64
+    for d in digests {
+        let dir: str = std.path.join(std.path.join(o.out.clone(), "digests"), d.slug.clone())
+        mkdirs(dir.clone())?
+        write_text(std.path.join(dir.clone(), "index.html"), render_digest(d.clone(), o.repo.clone()))?
+        entries_total += d.entries.len()
+        files += 1u64
+    }
+    .Ok("built ${files} files, ${entries_total} entries -> ${o.out}\n")
+}
+
+fn cmd_search(o: Opts) -> Result<str, Fail> needs { std.sys.Fs } {
+    if o.query.len() == 0u64 {
+        return .Err(fail_msg("search needs a query"))
+    }
+    let q: str = std.text.join(o.query, " ")
+    let digests: Vec<Digest> = load_museum(o.museum.clone())?
+    let hits: Vec<Hit> = search(digests, q, o.digest.clone(), o.limit)
+    if hits.len() == 0u64 {
+        return .Ok("no hits\n")
+    }
+    let out = ""
+    for h in hits {
+        out.push(render_hit(h))
+    }
+    .Ok(out)
+}
+
+fn cmd_check(o: Opts) -> Result<str, Fail> needs { std.sys.Fs } {
+    let digests: Vec<Digest> = load_museum(o.museum.clone())?
+    let problems: Vec<str> = validate(digests.clone())
+    let entries_total: u64 = 0u64
+    for d in digests.clone() {
+        entries_total += d.entries.len()
+    }
+    if problems.len() > 0u64 {
+        let joined: str = std.text.join(problems, "\n")
+        return .Err(fail_msg("archive check failed (${problems.len()} problems):\n${joined}"))
+    }
+    .Ok("ok: ${digests.len()} digests, ${entries_total} entries, 0 problems\n")
+}
+
+fn emit(text: str) -> u8 needs { std.sys.Stdio } {
+    if text.is_empty() {
+        return 0u8
+    }
+    try {
+        std.sys.Stdio.write_out(text)?
+        0u8
+    } catch {
+        std.sys.IoError { .. } => 1u8,
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc } {
+        let args: Vec<str> = std.os.args()
+        let o: Opts = match parse_args(args, default_museum()) {
+            .Ok(v) => v,
+            .Err(e) => {
+                std.sys.Stdio.eprintln("bmuse: ${e.message}")
+                return 2u8
+            }
+        }
+        if o.cmd == "help" || o.cmd == "--help" || o.cmd == "-h" {
+            return emit(USAGE)
+        }
+        if o.cmd == "--version" || o.cmd == "-V" {
+            return emit("bmuse ${VERSION}\n")
+        }
+        if o.cmd.is_empty() {
+            std.sys.Stdio.eprintln(USAGE)
+            return 2u8
+        }
+        if o.cmd == "build" {
+            match cmd_build(o) {
+                .Ok(t) => return emit(t),
+                .Err(e) => {
+                    std.sys.Stdio.eprintln("bmuse: ${e.message}")
+                    return 1u8
+                }
+            }
+        }
+        if o.cmd == "search" {
+            match cmd_search(o) {
+                .Ok(t) => return emit(t),
+                .Err(e) => {
+                    std.sys.Stdio.eprintln("bmuse: ${e.message}")
+                    return 1u8
+                }
+            }
+        }
+        if o.cmd == "check" {
+            match cmd_check(o) {
+                .Ok(t) => return emit(t),
+                .Err(e) => {
+                    std.sys.Stdio.eprintln("bmuse: ${e.message}")
+                    return 1u8
+                }
+            }
+        }
+        std.sys.Stdio.eprintln("bmuse: unknown command '${o.cmd}' (try: bmuse help)")
+        2u8
+    }
+}
+
+test "usage text names the three commands" {
+    assert std.text.contains(USAGE, "bmuse build")
+    assert std.text.contains(USAGE, "bmuse search")
+    assert std.text.contains(USAGE, "bmuse check")
+}

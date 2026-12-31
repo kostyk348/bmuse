@@ -1,0 +1,6 @@
+Package {
+    name: "bmuse"
+    version: "0.1.0"
+    entry: "bmuse.main"
+    ffi: Ffi {}
+}

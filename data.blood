@@ -1,0 +1,509 @@
+/// bmuse data layer: the Lost Tech Museum archive as typed Blood structs (`@derive(std.Json)`),
+/// loading from `data/*.json`, validation and full-text search. Zero dependencies, zero Python.
+namespace bmuse
+
+/// One source reference inside an entry (`src: [{u, t, q?, r?}]`).
+@derive(std.Json)
+pub struct Src {
+    pub u: str = "",
+    pub t: str = "",
+    pub q: Option<str>,
+}
+
+/// One "what to bring back" pitch of a digest (`pitches: [{t, d, k}]`).
+@derive(std.Json)
+pub struct Pitch {
+    pub t: str = "",
+    pub d: str = "",
+    pub k: Vec<str> = [],
+}
+
+/// One archive entry. Fields cover both the "lost ideas" digests (what/why/death/now/pitch)
+/// and the portfolio review (value/nature/state/cluster/...); unknown fields are ignored.
+@derive(std.Json)
+pub struct Entry {
+    pub id: str = "",
+    pub name: str = "",
+    pub what: str = "",
+    pub why: str = "",
+    pub pitch: Option<str>,
+    pub death: Option<str>,
+    pub now: Option<str>,
+    pub years: Option<str>,
+    pub gap: Option<i64>,
+    pub dom: Option<str>,
+    pub reg: Option<str>,
+    pub eras: Vec<str> = [],
+    pub url: Option<str>,
+    pub quote: Option<str>,
+    pub state: Option<str>,
+    pub value: Option<i64>,
+    pub cluster: Option<str>,
+    pub maturity: Option<str>,
+    pub stars: Option<i64>,
+    pub pushed: Option<str>,
+    pub lang: Option<str>,
+    pub nature: Option<str>,
+    pub ready: Option<i64>,
+    pub missing: Option<str>,
+    pub src: Vec<Src> = [],
+}
+
+/// One digest file: `data/<slug>.json`.
+@derive(std.Json)
+pub struct Digest {
+    pub slug: str = "",
+    pub kind: str = "",
+    pub title: str = "",
+    pub subtitle: str = "",
+    pub generated: str = "",
+    pub pitches: Vec<Pitch> = [],
+    pub entries: Vec<Entry> = [],
+}
+
+/// A single search hit with the field that matched and a snippet around the match.
+pub struct Hit {
+    pub digest: str,
+    pub digest_title: str,
+    pub entry_id: str,
+    pub name: str,
+    pub field: str,
+    pub score: u64,
+    pub snippet: str,
+}
+
+/// An error message carried in `Result<_, Fail>`.
+@derive(std.Eq)
+pub struct Fail {
+    pub message: str,
+}
+
+pub fn fail_msg(m: str) -> Fail {
+    Fail { message: m.clone() }
+}
+
+/// The museum checkout: `$MUSEUM_DIR`, else `~/.hermes/profiles/libraressa/workspace/lost-tech-museum`.
+pub fn default_museum() -> str needs { std.sys.Env } {
+    match std.sys.Env.var("MUSEUM_DIR") {
+        .Some(v) => if v.is_empty() { museum_home() } else { v.trim() },
+        .None => museum_home(),
+    }
+}
+
+fn museum_home() -> str needs { std.sys.Env } {
+    match std.sys.Env.var("HOME") {
+        .Some(h) => if h.is_empty() { "." } else { std.path.join(h.trim(), ".hermes/profiles/libraressa/workspace/lost-tech-museum") },
+        .None => ".",
+    }
+}
+
+/// Load every `data/*.json` digest (files without a slug or entries — audit files — are skipped).
+pub fn load_museum(dir: str) -> Result<Vec<Digest>, Fail> needs { std.sys.Fs } {
+    let data_dir: str = std.path.join(dir.clone(), "data")
+    let listing_r: Result<Vec<std.sys.DirEntry>, Fail> = try {
+        .Ok(std.sys.Fs.list(data_dir.clone())?)
+    } catch {
+        std.sys.IoError { .. } => .Err(fail_msg("cannot list $data_dir (is this a museum directory?)")),
+    }
+    let listing: Vec<std.sys.DirEntry> = match listing_r {
+        .Ok(v) => v,
+        .Err(e) => { return .Err(e) }
+    }
+    let out = Vec.new<Digest>()
+    for de in listing {
+        if std.text.ends_with(de.name, ".json") {
+            let path: str = std.path.join(data_dir.clone(), de.name.clone())
+            let text_r: Result<str, Fail> = try {
+                .Ok(std.sys.Fs.read_text(path.clone())?)
+            } catch {
+                std.sys.IoError { .. } => .Err(fail_msg("cannot read $path")),
+                std.Malformed { .. } => .Err(fail_msg("$path is not valid UTF-8")),
+            }
+            match text_r {
+                .Ok(text) => {
+                    let dig_r: Result<Digest, Fail> = try {
+                        .Ok(std.json.decode<Digest>(text)?)
+                    } catch {
+                        std.json.Bad { .. } => .Err(fail_msg("$path is not a digest JSON file")),
+                    }
+                    match dig_r {
+                        .Ok(d) => if !d.slug.is_empty() && d.entries.len() > 0u64 {
+                            out.push(d)
+                        },
+                        .Err(_) => (),
+                    }
+                }
+                .Err(e) => { return .Err(e) }
+            }
+        }
+    }
+    if out.len() == 0u64 {
+        return .Err(fail_msg("no digest files with entries found in $data_dir"))
+    }
+    .Ok(out)
+}
+
+/// Validate the archive: non-empty slugs/titles, required entry fields, unique ids across digests.
+pub fn validate(digests: Vec<Digest>) -> Vec<str> {
+    let problems = Vec.new<str>()
+    let seen = Vec.new<str>()
+    for d in digests {
+        if d.slug.is_empty() {
+            problems.push("digest with empty slug")
+        }
+        if d.title.is_empty() {
+            problems.push("${d.slug}: empty title")
+        }
+        if d.subtitle.is_empty() {
+            problems.push("${d.slug}: empty subtitle")
+        }
+        if d.entries.len() == 0u64 {
+            problems.push("${d.slug}: no entries")
+        }
+        for e in d.entries {
+            let key: str = "${d.slug}/${e.id}"
+            if e.id.is_empty() {
+                problems.push("${d.slug}: entry with empty id")
+            }
+            if e.name.is_empty() {
+                problems.push("${key}: empty name")
+            }
+            if e.what.is_empty() {
+                problems.push("${key}: empty what")
+            }
+            if e.why.is_empty() {
+                problems.push("${key}: empty why")
+            }
+            let dup: bool = false
+            for prev in seen {
+                if prev == key {
+                    dup = true
+                }
+            }
+            if dup {
+                problems.push("${d.slug}: duplicate id ${e.id}")
+            }
+            seen.push(key)
+        }
+    }
+    problems
+}
+
+fn opt_text(v: Option<str>) -> str {
+    match v {
+        .Some(s) => s.clone(),
+        .None => "",
+    }
+}
+
+fn field_weight(field: str) -> u64 {
+    if field == "name" {
+        3u64
+    } else if field == "what" || field == "why" || field == "pitch" || field == "nature" || field == "missing" {
+        2u64
+    } else {
+        1u64
+    }
+}
+
+/// A UTF-8-safe window of `text` around the first match of lowercase `needle`.
+pub fn snippet(text: str, needle: str, width: u64) -> str {
+    if text.is_empty() {
+        return ""
+    }
+    let lower: str = std.text.lower(text.clone())
+    let idx_r: Result<u64, Fail> = try {
+        .Ok(std.text.find(lower, needle.clone())?)
+    } catch {
+        std.NotFound { .. } => .Err(fail_msg("no match")),
+    }
+    let idx: u64 = match idx_r {
+        .Ok(v) => v,
+        .Err(_) => 0u64,
+    }
+    let half: u64 = width / 2u64
+    let raw_start: u64 = if idx > half { idx - half } else { 0u64 }
+    let raw_end: u64 = if raw_start + width > text.len() { text.len() } else { raw_start + width }
+    let start: u64 = std.text.floor_char_boundary(text.clone(), raw_start)
+    let end: u64 = std.text.floor_char_boundary(text.clone(), raw_end)
+    let out = ""
+    if start > 0u64 {
+        out.push("…")
+    }
+    out.push(text[start..end].clone())
+    if end < text.len() {
+        out.push("…")
+    }
+    out
+}
+
+/// Case-insensitive search across the archive: `name` 3, `what`/`why`/`pitch`/`value`/`nature`/`missing` 2,
+/// `death`/`now`/`years`/`id`/`cluster` 1 per matching field.
+pub fn search(digests: Vec<Digest>, query: str, digest_filter: Option<str>, limit: u64) -> Vec<Hit> {
+    let needle: str = std.text.lower(query.clone())
+    let hits = Vec.new<Hit>()
+    if needle.is_empty() {
+        return hits
+    }
+    for d in digests {
+        let keep: bool = match digest_filter {
+            .Some(f) => d.slug == f,
+            .None => true,
+        }
+        if keep {
+            for e in d.entries {
+                let fields: Vec<(str, str)> = [
+                    ("name".clone(), e.name.clone()),
+                    ("what".clone(), e.what.clone()),
+                    ("why".clone(), e.why.clone()),
+                    ("pitch".clone(), opt_text(e.pitch.clone())),
+                    ("death".clone(), opt_text(e.death.clone())),
+                    ("now".clone(), opt_text(e.now.clone())),
+                    ("years".clone(), opt_text(e.years.clone())),
+                    ("nature".clone(), opt_text(e.nature.clone())),
+                    ("missing".clone(), opt_text(e.missing.clone())),
+                    ("cluster".clone(), opt_text(e.cluster.clone())),
+                    ("id".clone(), e.id.clone()),
+                ].to_vec()
+                let score: u64 = 0u64
+                let best_field: str = ""
+                let best_text: str = ""
+                let best_score: u64 = 0u64
+                let fi: u64 = 0u64
+                while fi < fields.len() {
+                    let fname: str = fields[fi].0.clone()
+                    let ftext: str = fields[fi].1.clone()
+                    if !ftext.is_empty() && std.text.contains(std.text.lower(ftext.clone()), needle.clone()) {
+                        let w: u64 = field_weight(fname.clone())
+                        score += w
+                        if best_field.is_empty() || w > best_score {
+                            best_field = fname.clone()
+                            best_text = ftext.clone()
+                            best_score = w
+                        }
+                    }
+                    fi += 1u64
+                }
+                if score > 0u64 {
+                    hits.push(Hit {
+                        digest: d.slug.clone(),
+                        digest_title: d.title.clone(),
+                        entry_id: e.id.clone(),
+                        name: e.name.clone(),
+                        field: best_field.clone(),
+                        score: score,
+                        snippet: snippet(best_text, needle.clone(), 200u64),
+                    })
+                }
+            }
+        }
+    }
+    hits.sort_by(|a: Hit, b: Hit| -> std.Ordering {
+        if a.score > b.score {
+            .Less
+        } else if a.score < b.score {
+            .Greater
+        } else if a.entry_id < b.entry_id {
+            .Less
+        } else if a.entry_id > b.entry_id {
+            .Greater
+        } else {
+            .Equal
+        }
+    })
+    if hits.len() > limit {
+        let cut = Vec.new<Hit>()
+        for h in hits.slice(0, limit) {
+            cut.push(h.clone())
+        }
+        cut
+    } else {
+        hits
+    }
+}
+
+/// Latest `generated` date across digests (deterministic site date, no clock needed).
+pub fn latest_date(digests: Vec<Digest>) -> str {
+    let best: str = ""
+    for d in digests {
+        if d.generated > best {
+            best = d.generated.clone()
+        }
+    }
+    best
+}
+
+/// Render one hit as a text block for the CLI.
+pub fn render_hit(h: Hit) -> str {
+    "${h.entry_id} — ${h.name} [${h.digest}] (score ${h.score}, match: ${h.field})\n  ${h.snippet}\n"
+}
+
+test "Digest decodes the museum data shape" {
+    let text = "{\"slug\":\"demo\",\"kind\":\"dashboard\",\"title\":\"Демо\",\"subtitle\":\"Субтитул\",\"generated\":\"2026-10-14\",\"pitches\":[{\"t\":\"Тема\",\"d\":\"Описание\",\"k\":[\"a\"]}],\"entries\":[{\"id\":\"x\",\"name\":\"Икс\",\"reg\":\"other\",\"dom\":\"net\",\"eras\":[\"80\",\"90\"],\"years\":\"1986 — н.в.\",\"gap\":5,\"what\":\"Что\",\"why\":\"Зачем\",\"death\":\"Смерть\",\"now\":\"Сейчас\",\"pitch\":\"Питч\",\"url\":null,\"quote\":null,\"src\":[{\"u\":\"https://e/\",\"t\":\"Источник\",\"r\":1}]}]}"
+    let d: Digest = std.json.decode<Digest>(text)?
+    assert d.slug == "demo"
+    assert d.entries.len() == 1u64
+    assert d.entries[0].id == "x"
+    assert d.entries[0].gap == .Some(5)
+    assert d.entries[0].eras.len() == 2u64
+    assert d.entries[0].pitch == .Some("Питч")
+    assert d.entries[0].src[0].u == "https://e/"
+    assert d.pitches[0].k[0] == "a"
+    assert d.entries[0].url == .None
+}
+
+test "validate reports missing fields and duplicate ids" {
+    let d = Digest {
+        slug: "demo".clone(),
+        kind: "".clone(),
+        title: "".clone(),
+        subtitle: "".clone(),
+        generated: "".clone(),
+        pitches: Vec.new<Pitch>(),
+        entries: [
+            Entry {
+                id: "a".clone(),
+                name: "A".clone(),
+                what: "w".clone(),
+                why: "y".clone(),
+                pitch: .None,
+                death: .None,
+                now: .None,
+                years: .None,
+                gap: .None,
+                dom: .None,
+                reg: .None,
+                eras: Vec.new<str>(),
+                url: .None,
+                quote: .None,
+                state: .None,
+                value: .None,
+                cluster: .None,
+                maturity: .None,
+                stars: .None,
+                pushed: .None,
+                lang: .None,
+                nature: .None,
+                ready: .None,
+                missing: .None,
+                src: Vec.new<Src>(),
+            },
+            Entry {
+                id: "a".clone(),
+                name: "".clone(),
+                what: "".clone(),
+                why: "".clone(),
+                pitch: .None,
+                death: .None,
+                now: .None,
+                years: .None,
+                gap: .None,
+                dom: .None,
+                reg: .None,
+                eras: Vec.new<str>(),
+                url: .None,
+                quote: .None,
+                state: .None,
+                value: .None,
+                cluster: .None,
+                maturity: .None,
+                stars: .None,
+                pushed: .None,
+                lang: .None,
+                nature: .None,
+                ready: .None,
+                missing: .None,
+                src: Vec.new<Src>(),
+            },
+        ].to_vec(),
+    }
+    let problems: Vec<str> = validate([d].to_vec())
+    let joined: str = std.text.join(problems, "\n")
+    assert std.text.contains(joined, "empty title")
+    assert std.text.contains(joined, "empty subtitle")
+    assert std.text.contains(joined, "duplicate id a")
+    assert std.text.contains(joined, "demo/a: empty name")
+}
+
+test "search scores name over body and filters by digest" {
+    let d = Digest {
+        slug: "rfc-graveyard".clone(),
+        kind: "dashboard".clone(),
+        title: "RFC-кладбище".clone(),
+        subtitle: "s".clone(),
+        generated: "2026-10-14".clone(),
+        pitches: Vec.new<Pitch>(),
+        entries: [
+            Entry {
+                id: "ipmulticast".clone(),
+                name: "IP multicast и MBone".clone(),
+                what: "Групповой адрес на сетевом уровне".clone(),
+                why: "Адрес группы вместо списка адресатов".clone(),
+                pitch: .None,
+                death: .None,
+                now: .None,
+                years: .None,
+                gap: .None,
+                dom: .None,
+                reg: .None,
+                eras: Vec.new<str>(),
+                url: .None,
+                quote: .None,
+                state: .None,
+                value: .None,
+                cluster: .None,
+                maturity: .None,
+                stars: .None,
+                pushed: .None,
+                lang: .None,
+                nature: .None,
+                ready: .None,
+                missing: .None,
+                src: Vec.new<Src>(),
+            },
+            Entry {
+                id: "tron".clone(),
+                name: "TRON / BTRON".clone(),
+                what: "Открытая архитектура ОС реального времени".clone(),
+                why: "Свободная лицензия".clone(),
+                pitch: .None,
+                death: .None,
+                now: .None,
+                years: .None,
+                gap: .None,
+                dom: .None,
+                reg: .None,
+                eras: Vec.new<str>(),
+                url: .None,
+                quote: .None,
+                state: .None,
+                value: .None,
+                cluster: .None,
+                maturity: .None,
+                stars: .None,
+                pushed: .None,
+                lang: .None,
+                nature: .None,
+                ready: .None,
+                missing: .None,
+                src: Vec.new<Src>(),
+            },
+        ].to_vec(),
+    }
+    let hits: Vec<Hit> = search([d.clone()].to_vec(), "MULTICAST".clone(), .None, 10u64)
+    assert hits.len() == 1u64
+    assert hits[0].entry_id == "ipmulticast"
+    assert hits[0].field == "name"
+    assert hits[0].score == 4u64
+    let none: Vec<Hit> = search([d.clone()].to_vec(), "multicast".clone(), .Some("other".clone()), 10u64)
+    assert none.len() == 0u64
+    let all: Vec<Hit> = search([d].to_vec(), "свободная".clone(), .None, 10u64)
+    assert all.len() == 1u64
+    assert all[0].field == "why"
+}
+
+test "snippet keeps UTF-8 boundaries and marks the cut" {
+    let s: str = snippet("Групповой адрес на сетевом уровне: датаграмма уходит всем членам", "сетевом".clone(), 30u64)
+    assert std.text.contains(s, "…")
+    assert std.text.contains(s, "сетевом")
+}
