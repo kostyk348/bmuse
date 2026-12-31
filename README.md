@@ -10,6 +10,12 @@
 
 `bmuse` is a single native binary (Blood 0.0.28) that reads the museum archive (`data/*.json`) and builds a complete static site: a hub page, one page per digest with every entry anchored at `#c-<id>`, and a search page with a prebuilt JSON index. It replaces the Python site build (`scripts/build.py` + `scripts/machine.py`) for the digest pages.
 
+## Demo
+
+<p align="center"><img src="docs/demo.svg" alt="bmuse terminal demo" width="100%"></p>
+
+<p align="center"><img src="docs/flow.svg" alt="bmuse pipeline" width="100%"></p>
+
 ## Build
 
 ```sh
