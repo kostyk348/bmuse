@@ -2,9 +2,7 @@
 
 <p align="center"><img src="docs/banner.svg" alt="bmuse" width="100%"></p>
 
-<p align="center"><img src="docs/badge-blood.svg" alt="Blood 0.0.28"> <img src="docs/badge-version.svg" alt="version 0.1.0"> <img src="docs/badge-license.svg" alt="MITPA-1.3"> <img src="docs/badge-deps.svg" alt="std only"> <img src="docs/badge-tests.svg" alt="tests green"></p>
-
-<p align="center"><img src="docs/deck.svg" alt="bmuse deck" width="100%"></p>
+<p align="center"><img src="docs/badge-blood.svg" alt="Blood 0.0.28"> <img src="docs/badge-version.svg" alt="version 0.1.0"> <img src="docs/badge-license.svg" alt="MIT"> <img src="docs/badge-deps.svg" alt="std only"> <img src="docs/badge-tests.svg" alt="tests green"></p>
 
 # bmuse
 
@@ -95,4 +93,4 @@ Grew from the Lost Tech Museum archive (`kostyk348/lost-tech-museum`, data by Ar
 
 ## License
 
-MITPA-1.3 — see [LICENSE](LICENSE) and [NOTICE](NOTICE). Canonical text: https://github.com/kostyk348/MITPA
+MIT — see [LICENSE](LICENSE).
