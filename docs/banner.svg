@@ -24,6 +24,6 @@
 <text x="168" y="260" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="14" fill="#ffb347">static-site</text>
 <rect x="286" y="240" width="78" height="30" rx="15" fill="#0d141c" stroke="#ffb347" stroke-width="1.5"/>
 <text x="300" y="260" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="14" fill="#ffb347">search</text>
-<text x="1216" y="292" text-anchor="end" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12" fill="#7d92a3">v0.7.1</text>
+<text x="1216" y="292" text-anchor="end" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12" fill="#7d92a3">v0.7.2</text>
 </g>
 </svg>
